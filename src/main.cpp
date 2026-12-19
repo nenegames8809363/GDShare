@@ -9,6 +9,28 @@
 #include <Geode/utils/async.hpp>
 #include <hjfod.gmd-api/include/GMD.hpp>
 
+#include <filesystem>
+#include <string>
+#include <type_traits>
+
+// Geode 6 devolve asp::fs::Path; o gmd-api ainda pede std::filesystem::path
+template <class P>
+static std::filesystem::path gdshareToStd(P const& p) {
+    if constexpr (std::is_convertible_v<P const&, std::filesystem::path>) {
+        return std::filesystem::path(p);
+    } else if constexpr (requires { p.toString(); }) {
+        return std::filesystem::path(std::string(p.toString()));
+    } else if constexpr (requires { p.string(); }) {
+        return std::filesystem::path(std::string(p.string()));
+    } else if constexpr (requires { p.str(); }) {
+        return std::filesystem::path(std::string(p.str()));
+    } else if constexpr (requires { p.raw(); }) {
+        return std::filesystem::path(p.raw());
+    } else {
+        static_assert(sizeof(P) == 0, "GDSHARE: nao sei converter asp::fs::Path");
+    }
+}
+
 using namespace geode::prelude;
 using namespace gmd;
 
@@ -50,10 +72,10 @@ static void onExportFilePick(L* level, file::PickResult result) {
         if (!path) return;
         std::optional<std::string> err;
         if constexpr (std::is_same_v<L, GJLevelList>) {
-            err = exportListAsGmd(level, *path).err();
+            err = exportListAsGmd(level, gdshareToStd(*path)).err();
         }
         else {
-            err = exportLevelAsGmd(level, *path).err();
+            err = exportLevelAsGmd(level, gdshareToStd(*path)).err();
         }
         if (!err) {
             createQuickPopup(
@@ -92,10 +114,10 @@ static void exportMany(std::vector<L*> levels, file::PickResult result) {
         for (auto level : levels) {
             std::optional<std::string> err;
             if constexpr (std::is_same_v<L, GJLevelList>) {
-                err = exportListAsGmd(level, path / (std::string(level->m_listName) + ".gmdl")).err();
+                err = exportListAsGmd(level, gdshareToStd(path) / (std::string(level->m_listName) + ".gmdl")).err();
             }
             else {
-                err = exportLevelAsGmd(level, path / (std::string(level->m_levelName) + ".gmd")).err();
+                err = exportLevelAsGmd(level, gdshareToStd(path) / (std::string(level->m_levelName) + ".gmd")).err();
             }
             if (err) errs.push_back(*err);
         }
@@ -216,7 +238,9 @@ struct $modify(ImportLayer, LevelBrowserLayer) {
         async::TaskHolder<file::PickResult> exportListener;
     };
 
-    static void importFiles(std::vector<std::filesystem::path> const& paths) {
+    static void importFiles(auto const& rawPaths) {
+        std::vector<std::filesystem::path> paths;
+        for (auto const& rp : rawPaths) paths.push_back(gdshareToStd(rp));
         for (auto const& path : paths) {
             switch (getGmdFileKind(path)) {
                 case GmdFileKind::List: {
